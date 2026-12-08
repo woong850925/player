@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>미정지 플레이어</title>
+<style>
+  :root{
+    --bg:#14171c; --panel:#1d2229; --line:#2c343e; --text:#e8ecf1; --mute:#8d98a6;
+    --accent:#4fc3a1; --warn:#e0a458;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--text);
+    font-family:"Pretendard","Noto Sans KR",system-ui,sans-serif;}
+  body{padding:env(safe-area-inset-top) 14px env(safe-area-inset-bottom);max-width:760px;margin:0 auto}
+  h1{font-size:18px;font-weight:700;margin:16px 0 12px}
+  .row{display:flex;gap:8px;margin-bottom:10px}
+  input[type=text]{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line);
+    color:var(--text);border-radius:10px;padding:12px;font-size:15px}
+  input[type=text]:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+  button{background:var(--panel);color:var(--text);border:1px solid var(--line);
+    border-radius:10px;padding:12px 14px;font-size:15px;cursor:pointer}
+  button.primary{background:var(--accent);color:#07231a;border-color:var(--accent);font-weight:700}
+  .stage{position:relative;width:100%;aspect-ratio:16/9;background:#000;border-radius:12px;overflow:hidden;
+    border:1px solid var(--line)}
+  .stage>div,.stage iframe{position:absolute;inset:0;width:100%;height:100%}
+  .empty{display:flex;align-items:center;justify-content:center;color:var(--mute);font-size:14px;
+    text-align:center;padding:20px}
+  .controls{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:10px 0}
+  .controls button{padding:12px 2px;font-size:14px;white-space:nowrap}
+  .opts{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:6px 14px}
+  label.opt{display:flex;align-items:center;justify-content:space-between;padding:12px 0;
+    border-bottom:1px solid var(--line);font-size:15px}
+  label.opt:last-child{border-bottom:0}
+  label.opt small{display:block;color:var(--mute);font-size:12px;margin-top:2px}
+  input[type=checkbox]{width:22px;height:22px;accent-color:var(--accent)}
+  .filters{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
+  .filters label{font-size:12px;color:var(--mute);min-width:0}
+  .filters select,.filters input{display:block;width:100%;margin-top:3px;background:var(--panel);color:var(--text);
+    border:1px solid var(--line);border-radius:10px;padding:9px;font-size:14px;color-scheme:dark}
+  #range{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  #range[hidden]{display:none}
+  #results{margin:4px 0 14px}
+  .item{display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);cursor:pointer;align-items:flex-start}
+  .item:active{background:var(--panel)}
+  .thumb{position:relative;flex:0 0 150px;aspect-ratio:16/9;border-radius:8px;overflow:hidden;background:#000}
+  .thumb img{width:100%;height:100%;object-fit:cover;display:block}
+  .badge{position:absolute;right:4px;bottom:4px;background:rgba(0,0,0,.8);font-size:11px;padding:2px 6px;border-radius:4px}
+  .meta{min-width:0;flex:1}
+  .meta b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:14px;font-weight:600;line-height:1.35}
+  .meta span{display:block;color:var(--mute);font-size:12px;margin-top:4px}
+  #more{width:100%;margin-top:10px}
+  details.keybox{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:12px 0;font-size:13px;color:var(--mute)}
+  details.keybox summary{cursor:pointer;color:var(--text);font-size:14px}
+  details.keybox ol{padding-left:18px;line-height:1.7;margin:10px 0}
+  #status{margin:12px 2px;font-size:13px;color:var(--mute);min-height:18px}
+  #status.warn{color:var(--warn)}
+  #log{font-size:12px;color:var(--mute);margin:0 2px 24px;line-height:1.6}
+</style>
+</head>
+<body>
+<h1>미정지 플레이어</h1>
+
+<div class="row">
+  <input type="text" id="url" placeholder="검색어 또는 유튜브 주소" inputmode="url" autocomplete="off">
+  <button class="primary" id="load">검색</button>
+</div>
+
+<div class="filters">
+  <label>정렬<select id="fOrder">
+    <option value="relevance">관련성순 (기본)</option>
+    <option value="date">최신순</option>
+    <option value="viewCount">조회수순</option>
+    <option value="rating">평점순</option>
+  </select></label>
+  <label>업로드 기간<select id="fPeriod">
+    <option value="">전체</option>
+    <option value="1">최근 24시간</option>
+    <option value="7">최근 1주</option>
+    <option value="30">최근 1개월</option>
+    <option value="365">최근 1년</option>
+    <option value="custom">직접 지정</option>
+  </select></label>
+  <div id="range" hidden>
+    <label>시작일<input type="date" id="fFrom"></label>
+    <label>종료일<input type="date" id="fTo"></label>
+  </div>
+  <label>종류<select id="fType">
+    <option value="video,playlist">영상 + 재생목록</option>
+    <option value="video">영상만</option>
+    <option value="playlist">재생목록만</option>
+  </select></label>
+  <label>영상 길이<select id="fLength">
+    <option value="">전체</option>
+    <option value="short">4분 미만</option>
+    <option value="medium">4~20분</option>
+    <option value="long">20분 초과</option>
+  </select></label>
+</div>
+
+<div class="stage">
+  <div class="empty" id="empty">주소를 붙여넣고 재생을 누르세요</div>
+  <div id="player"></div>
+</div>
+
+<div class="controls">
+  <button id="prev" aria-label="이전">이전</button>
+  <button id="toggle" aria-label="재생/일시정지">재생/정지</button>
+  <button id="next" aria-label="다음">다음</button>
+  <button id="pip" aria-label="PIP 작은 창으로 보기">PIP</button>
+  <button id="yt" aria-label="유튜브에서 열기">유튜브로</button>
+</div>
+
+<div id="results" hidden></div>
+<button id="more" hidden>더 보기</button>
+
+<details class="keybox" id="keybox">
+  <summary>검색용 API 키 설정</summary>
+  <ol>
+    <li>console.cloud.google.com 에서 프로젝트 만들기</li>
+    <li>"YouTube Data API v3" 사용 설정</li>
+    <li>사용자 인증 정보 → API 키 만들기</li>
+    <li>아래에 붙여넣고 저장 (이 기기 브라우저에만 저장돼요)</li>
+  </ol>
+  <div class="row">
+    <input type="text" id="apikey" placeholder="API 키" autocomplete="off">
+    <button id="savekey">저장</button>
+  </div>
+  <button id="copylink" style="width:100%;margin-bottom:8px">내 키 포함 링크 복사 (다른 기기용)</button>
+  <input type="text" id="linkout" readonly hidden style="width:100%;margin-bottom:8px">
+  무료 한도는 하루 약 100회 검색이에요.
+</details>
+
+<div class="opts">
+  <label class="opt"><span>자동 이어재생<small>멈추면(내가 누른 정지 제외) 바로 다시 재생</small></span>
+    <input type="checkbox" id="optResume" checked></label>
+  <label class="opt"><span>화면 꺼짐 방지<small>재생 중 화면 자동 꺼짐을 막음</small></span>
+    <input type="checkbox" id="optWake" checked></label>
+  <label class="opt"><span>반복 재생<small>끝나면 처음부터 다시</small></span>
+    <input type="checkbox" id="optLoop" checked></label>
+</div>
+
+<div id="status"></div>
+<div id="log"></div>
+
+<script src="https://www.youtube.com/iframe_api"></script>
+<script>
+(function(){
+  const $ = id => document.getElementById(id);
+  const store = {
+    get(k,d){ try{ const v=localStorage.getItem(k); return v===null?d:v; }catch(e){ return d; } },
+    set(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }
+  };
+
+  let player = null, apiReady = false, pending = null;
+  let userPaused = false;      // 내가 직접 정지했는지
+  let wakeLock = null;
+  let resumeCount = 0;
+  let current = {video:null, list:null};
+
+  // 저장된 설정 복원
+  $('url').value = '';
+  ['optResume','optWake','optLoop'].forEach(id=>{
+    const saved = store.get(id,null);
+    if(saved!==null) $(id).checked = saved==='1';
+    $(id).addEventListener('change',()=>{
+      store.set(id,$(id).checked?'1':'0');
+      if(id==='optWake') $(id).checked ? requestWake() : releaseWake();
+      if(id==='optLoop' && player && player.setLoop && current.list) player.setLoop($(id).checked);
+    });
+  });
+
+  function setStatus(msg,warn){ const s=$('status'); s.textContent=msg||''; s.className=warn?'warn':''; }
+  function log(msg){
+    const t=new Date().toLocaleTimeString('ko-KR',{hour12:false});
+    $('log').innerHTML = t+' '+msg+'<br>'+$('log').innerHTML.split('<br>').slice(0,4).join('<br>');
+  }
+
+  function parse(raw){
+    raw=(raw||'').trim();
+    if(!raw) return null;
+    if(!/(youtu|^https?:\/\/|list=)/i.test(raw) && !/^[\w-]{11}$/.test(raw)) return null;
+    let video=null, list=null;
+    try{
+      const u=new URL(/^https?:\/\//.test(raw)?raw:'https://'+raw);
+      if(u.hostname.includes('youtu.be')) video=u.pathname.slice(1).split('/')[0];
+      else if(u.pathname.startsWith('/shorts/')||u.pathname.startsWith('/embed/')||u.pathname.startsWith('/live/'))
+        video=u.pathname.split('/')[2];
+      else video=u.searchParams.get('v');
+      list=u.searchParams.get('list');
+    }catch(e){
+      if(/^[\w-]{11}$/.test(raw)) video=raw;
+    }
+    if(video && !/^[\w-]{11}$/.test(video)) video=null;
+    if(!video && !list) return null;
+    return {video,list};
+  }
+
+  // 믹스(RD...)는 재생목록 API가 지원하지 않아 영상만 재생
+  function usableList(list){ return list && !/^RD/.test(list); }
+
+  window.onYouTubeIframeAPIReady = function(){
+    apiReady = true;
+    if(pending){ build(pending); pending=null; }
+  };
+
+  function build(c){
+    closePip(false);
+    current = c;
+    $('empty').style.display='none';
+    userPaused = false;
+    const vars = {playsinline:1, rel:0, modestbranding:1, autoplay:1};
+    const opts = {
+      width:'100%', height:'100%', playerVars:vars,
+      events:{ onReady:onReady, onStateChange:onState, onError:onError }
+    };
+    if(usableList(c.list)){
+      vars.listType='playlist'; vars.list=c.list;
+      if(c.video) opts.videoId=c.video;
+    } else {
+      opts.videoId=c.video;
+      if(!c.video){ setStatus('이 주소는 재생할 수 없어요. 영상 주소를 넣어주세요.',true); return; }
+    }
+    if(player){ try{ player.destroy(); }catch(e){} }
+    $('player').innerHTML='<div id="yt-slot"></div>';
+    player = new YT.Player('yt-slot', opts);
+  }
+
+  function onReady(e){
+    if(usableList(current.list) && player.setLoop) player.setLoop($('optLoop').checked);
+    e.target.playVideo();
+    setStatus('재생 준비 완료');
+    log('플레이어 준비됨');
+  }
+
+  function onState(e){
+    const S = YT.PlayerState;
+    if(e.data===S.PLAYING){
+      setStatus('재생 중' + (resumeCount?` · 자동 이어재생 ${resumeCount}회`:''));
+      requestWake();
+    }
+    else if(e.data===S.PAUSED){
+      releaseWake();
+      if(!userPaused && $('optResume').checked){
+        setTimeout(()=>{
+          if(player && player.getPlayerState()===S.PAUSED && !userPaused){
+            player.playVideo(); resumeCount++;
+            log('멈춤 감지 → 자동 이어재생');
+          }
+        }, 800);
+      } else setStatus('일시정지');
+    }
+    else if(e.data===S.ENDED){
+      if(!usableList(current.list) && $('optLoop').checked){ player.seekTo(0); player.playVideo(); }
+    }
+  }
+
+  function onError(e){
+    const code=e.data;
+    const msg = {
+      2:'주소가 올바르지 않아요.',
+      5:'플레이어 오류가 발생했어요.',
+      100:'영상을 찾을 수 없어요.',
+      101:'이 영상은 퍼가기 재생이 막혀 있어요. "유튜브로" 버튼으로 여세요.',
+      150:'이 영상은 퍼가기 재생이 막혀 있어요. "유튜브로" 버튼으로 여세요.',
+      153:'파일로 직접 열면 유튜브가 막을 수 있어요. 안내 문구를 확인하세요.'
+    }[code] || ('오류 코드 '+code);
+    setStatus(msg,true); log('오류 '+code);
+    // 재생목록 중 막힌 영상은 다음으로 넘김
+    if((code===101||code===150) && usableList(current.list)) setTimeout(()=>player.nextVideo(),1200);
+  }
+
+  // 화면 꺼짐 방지
+  async function requestWake(){
+    if(!$('optWake').checked || !('wakeLock' in navigator) || wakeLock) return;
+    try{
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release',()=>{ wakeLock=null; });
+    }catch(e){ wakeLock=null; }
+  }
+  function releaseWake(){ if(wakeLock){ wakeLock.release().catch(()=>{}); wakeLock=null; } }
+
+  // 앱 전환 후 돌아오면 화면 꺼짐 방지 재요청 + 멈춰 있으면 이어재생
+  document.addEventListener('visibilitychange',()=>{
+    if(document.visibilityState==='visible'){
+      if(player && player.getPlayerState && player.getPlayerState()===YT.PlayerState.PLAYING) requestWake();
+      else if(player && !userPaused && $('optResume').checked && player.playVideo) player.playVideo();
+    }
+  });
+
+  // 보험: 15초마다 확인해서 의도치 않게 멈춰 있으면 재생
+  setInterval(()=>{
+    if(!player || !player.getPlayerState || userPaused || !$('optResume').checked) return;
+    const st=player.getPlayerState();
+    if(st===YT.PlayerState.PAUSED){ player.playVideo(); resumeCount++; log('주기 점검 → 이어재생'); }
+  },15000);
+
+  // 잠금화면/알림창 미디어 컨트롤
+  function setupMediaSession(){
+    if(!('mediaSession' in navigator)) return;
+    navigator.mediaSession.setActionHandler('play',()=>{ userPaused=false; player&&player.playVideo(); });
+    navigator.mediaSession.setActionHandler('pause',()=>{ userPaused=true; player&&player.pauseVideo(); });
+    navigator.mediaSession.setActionHandler('nexttrack',()=>player&&player.nextVideo());
+    navigator.mediaSession.setActionHandler('previoustrack',()=>player&&player.previousVideo());
+  }
+  setupMediaSession();
+
+  // 검색
+  let nextToken=null, lastQuery='', lastFilter='';
+
+  // 검색 조건 (이 기기에 저장)
+  const filterIds=['fOrder','fPeriod','fFrom','fTo','fType','fLength'];
+  function syncFilters(){
+    $('range').hidden=$('fPeriod').value!=='custom';
+    // 길이 조건은 영상에만 적용됨
+    $('fLength').disabled=$('fType').value==='playlist';
+  }
+  filterIds.forEach(id=>{
+    const saved=store.get(id,null);
+    if(saved!==null) $(id).value=saved;
+    $(id).addEventListener('change',()=>{
+      store.set(id,$(id).value);
+      syncFilters();
+      if(id==='fPeriod' && $(id).value==='custom' && !$('fFrom').value && !$('fTo').value) return;
+      if(lastQuery) search(lastQuery);
+    });
+  });
+  syncFilters();
+
+  function filterParams(){
+    const length=$('fType').value==='playlist'?'':$('fLength').value;
+    const p=new URLSearchParams({order:$('fOrder').value, type:length?'video':$('fType').value});
+    if(length) p.set('videoDuration',length);
+    const period=$('fPeriod').value;
+    if(period==='custom'){
+      const from=$('fFrom').value, to=$('fTo').value;
+      if(from) p.set('publishedAfter',new Date(from+'T00:00:00').toISOString());
+      if(to) p.set('publishedBefore',new Date(to+'T23:59:59').toISOString());
+    } else if(period){
+      p.set('publishedAfter',new Date(Date.now()-period*86400000).toISOString());
+    }
+    return p.toString();
+  }
+  const keyInput=$('apikey');
+  // 주소 뒤에 #key=API키 를 붙여 열면 자동 입력
+  let linkKey='';
+  function readLinkKey(){
+    const k=(new URLSearchParams(location.hash.slice(1)).get('key')||'').trim();
+    if(!k) return;
+    linkKey=k; store.set('yt_key',k); keyInput.value=k; $('keybox').open=false;
+    setStatus('링크의 API 키를 적용했어요.');
+  }
+  keyInput.value=store.get('yt_key','');
+  if(!keyInput.value) $('keybox').open=true;
+  readLinkKey();
+  window.addEventListener('hashchange',readLinkKey);
+
+  $('copylink').onclick=async()=>{
+    const k=keyInput.value.trim();
+    if(!k){ setStatus('먼저 API 키를 입력해 주세요.',true); return; }
+    if(!/^https?:/.test(location.protocol)){ setStatus('GitHub 주소로 접속한 상태에서 눌러 주세요.',true); return; }
+    const link=location.origin+location.pathname+'#key='+encodeURIComponent(k);
+    try{ await navigator.clipboard.writeText(link); setStatus('링크를 복사했어요. 나에게만 보내세요.'); }
+    catch(e){ $('linkout').hidden=false; $('linkout').value=link; $('linkout').select(); setStatus('아래 링크를 길게 눌러 복사하세요.',true); }
+  };
+  $('savekey').onclick=()=>{ store.set('yt_key',keyInput.value.trim()); setStatus('API 키를 저장했어요.'); $('keybox').open=false; };
+
+  function fmt(n){ return n; }
+  async function search(q,token){
+    const key=store.get('yt_key','')||linkKey;
+    if(!key){ setStatus('검색하려면 API 키가 필요해요. 아래에서 설정해 주세요.',true); $('keybox').open=true; return; }
+    if($('fPeriod').value==='custom' && $('fFrom').value && $('fTo').value && $('fFrom').value>$('fTo').value){
+      setStatus('시작일이 종료일보다 늦어요.',true); return;
+    }
+    // 더 보기는 처음 검색한 조건을 그대로 사용
+    if(!token){ lastFilter=filterParams(); nextToken=null; $('more').hidden=true; $('results').innerHTML=''; }
+    setStatus('검색 중…');
+    const url='https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=15&'+lastFilter
+      +'&regionCode=KR&relevanceLanguage=ko&q='+encodeURIComponent(q)+'&key='+encodeURIComponent(key)
+      +(token?'&pageToken='+token:'');
+    try{
+      const r=await fetch(url); const d=await r.json();
+      if(d.error){
+        const reason=(d.error.errors&&d.error.errors[0]&&d.error.errors[0].reason)||'';
+        const m={quotaExceeded:'오늘 검색 한도를 다 썼어요. 내일 다시 쓸 수 있어요.',
+                 keyInvalid:'API 키가 올바르지 않아요.',
+                 accessNotConfigured:'YouTube Data API v3 사용 설정이 안 되어 있어요.'}[reason]||d.error.message;
+        setStatus(m,true); return;
+      }
+      renderResults(d.items||[],!!token);
+      nextToken=d.nextPageToken||null;
+      $('more').hidden=!nextToken;
+      setStatus(d.items&&d.items.length?'':'검색 결과가 없어요.');
+    }catch(e){ setStatus('검색에 실패했어요. 인터넷 연결을 확인해 주세요.',true); }
+  }
+
+  function renderResults(items,append){
+    const box=$('results'); box.hidden=false;
+    if(!append) box.innerHTML='';
+    items.forEach(it=>{
+      const isList=it.id.kind==='youtube#playlist';
+      const id=isList?it.id.playlistId:it.id.videoId;
+      if(!id) return;
+      const sn=it.snippet;
+      const row=document.createElement('div'); row.className='item'; row.tabIndex=0;
+      const th=document.createElement('div'); th.className='thumb';
+      const img=document.createElement('img'); img.loading='lazy'; img.alt='';
+      img.src=(sn.thumbnails.medium||sn.thumbnails.default).url; th.appendChild(img);
+      if(isList){ const b=document.createElement('div'); b.className='badge'; b.textContent='재생목록'; th.appendChild(b); }
+      const meta=document.createElement('div'); meta.className='meta';
+      const t=document.createElement('b'); t.textContent=decodeEntities(sn.title);
+      const ch=document.createElement('span'); ch.textContent=sn.channelTitle+(sn.publishedAt?' · '+new Date(sn.publishedAt).toLocaleDateString('ko-KR'):'');
+      meta.append(t,ch); row.append(th,meta);
+      const go=()=>{
+        const c=isList?{video:null,list:id}:{video:id,list:null};
+        $('url').value=isList?'https://www.youtube.com/playlist?list='+id:'https://www.youtube.com/watch?v='+id;
+        store.set('yt_url',$('url').value);
+        resumeCount=0;
+        if(apiReady) build(c); else pending=c;
+        window.scrollTo({top:0,behavior:'smooth'});
+      };
+      row.onclick=go;
+      row.addEventListener('keydown',e=>{ if(e.key==='Enter') go(); });
+      box.appendChild(row);
+    });
+  }
+  function decodeEntities(s){ const t=document.createElement('textarea'); t.innerHTML=s; return t.value; }
+  $('more').onclick=()=>{ if(nextToken) search(lastQuery,nextToken); };
+
+  // PIP (작은 창)
+  let pipWin=null, pipRestore=true, pipOpening=false;
+
+  function closePip(restore){
+    if(!pipWin) return;
+    pipRestore=restore;
+    const w=pipWin; w.close(); onPipClosed(w);
+  }
+
+  let pipState=null;
+  function onPipClosed(w){
+    if(pipWin!==w) return;
+    pipWin=null;
+    if(!pipRestore || !player || !player.seekTo) return;
+    const p=pipState;
+    userPaused=false;
+    if(usableList(current.list) && p.index>=0 && p.index!==player.getPlaylistIndex()){
+      player.playVideoAt(p.index);
+      setTimeout(()=>player.seekTo(p.time,true),1200);
+    } else {
+      player.seekTo(p.time,true); player.playVideo();
+    }
+    log('PIP 닫음 → 이어재생');
+  }
+
+  async function openDocPip(){
+    const id=player.getVideoData().video_id || current.video;
+    const isList=usableList(current.list);
+    pipState={time:player.getCurrentTime()||0, index:isList?player.getPlaylistIndex():-1};
+    const w=await documentPictureInPicture.requestWindow({width:480,height:270});
+    pipWin=w; pipRestore=true;
+    userPaused=true; player.pauseVideo();   // 소리가 겹치지 않게 본 화면은 정지
+
+    const q=new URLSearchParams({autoplay:1, rel:0, enablejsapi:1, start:Math.floor(pipState.time)});
+    if(location.origin!=='null') q.set('origin',location.origin);
+    if(isList){ q.set('list',current.list); q.set('index',pipState.index); }
+    if($('optLoop').checked){ q.set('loop',1); if(!isList) q.set('playlist',id); }
+
+    const f=w.document.createElement('iframe');
+    f.allow='autoplay; encrypted-media; fullscreen';
+    f.referrerPolicy='strict-origin-when-cross-origin';
+    f.style.cssText='border:0;width:100%;height:100%;display:block';
+    f.src='https://www.youtube.com/embed/'+id+'?'+q;
+    w.document.body.style.cssText='margin:0;background:#000;height:100vh';
+
+    // PIP 창에서 어디까지 봤는지 받아두기
+    w.addEventListener('message',e=>{
+      if(e.source!==f.contentWindow) return;
+      let d; try{ d=JSON.parse(e.data); }catch(err){ return; }
+      const info=d&&d.info; if(!info) return;
+      if(typeof info.currentTime==='number') pipState.time=info.currentTime;
+      if(typeof info.playlistIndex==='number' && isList) pipState.index=info.playlistIndex;
+    });
+    f.addEventListener('load',()=>f.contentWindow.postMessage('{"event":"listening"}','https://www.youtube.com'));
+    w.document.body.appendChild(f);
+    w.addEventListener('pagehide',()=>onPipClosed(w));
+    setStatus('PIP 창에서 재생 중');
+  }
+
+  $('pip').onclick=async()=>{
+    if(pipWin){ closePip(true); return; }
+    if(!player||!player.getIframe){ setStatus('먼저 영상을 재생해 주세요.',true); return; }
+
+    // PC 크롬/엣지 등: 바로 작은 창
+    if('documentPictureInPicture' in window){
+      if(pipOpening) return;
+      pipOpening=true;
+      try{ await openDocPip(); }
+      catch(e){ setStatus('PIP 창을 열지 못했어요.',true); log('PIP 실패'); }
+      pipOpening=false;
+      return;
+    }
+
+    // 폰: 전체화면으로 바꾼 뒤 홈으로 나가야 PIP가 됨
+    const f=player.getIframe();
+    const full=f.requestFullscreen||f.webkitRequestFullscreen;
+    userPaused=false; player.playVideo();
+    if(!full){ setStatus('영상의 전체화면 버튼을 누른 뒤, 홈으로 나가거나 PIP 아이콘을 눌러 주세요.',true); return; }
+    try{
+      await full.call(f);
+      setStatus('전체화면에서 홈으로 나가면 PIP가 돼요. 안 되면 "유튜브로" 버튼을 쓰세요.');
+    }catch(e){ setStatus('전체화면 전환에 실패했어요. 영상의 전체화면 버튼을 눌러 주세요.',true); }
+  };
+
+  // 버튼
+  $('load').onclick=()=>{
+    const raw=$('url').value.trim();
+    if(!raw) return;
+    const c=parse(raw);
+    if(!c){ lastQuery=raw; search(raw); return; }
+    store.set('yt_url',raw);
+    resumeCount=0; setStatus('불러오는 중…');
+    if(apiReady) build(c); else pending=c;
+  };
+  $('url').addEventListener('keydown',e=>{ if(e.key==='Enter') $('load').click(); });
+  $('toggle').onclick=()=>{
+    if(!player||!player.getPlayerState) return;
+    if(pipWin){ closePip(true); return; }
+    if(player.getPlayerState()===YT.PlayerState.PLAYING){ userPaused=true; player.pauseVideo(); }
+    else { userPaused=false; player.playVideo(); }
+  };
+  $('prev').onclick=()=>{ closePip(true); if(player) usableList(current.list)?player.previousVideo():player.seekTo(0); };
+  $('next').onclick=()=>{ closePip(true); if(player&&usableList(current.list)) player.nextVideo(); };
+  $('yt').onclick=()=>{
+    let id=current.video;
+    try{ if(player&&player.getVideoData) id=player.getVideoData().video_id||id; }catch(e){}
+    const c=parse($('url').value);
+    if(!id&&!c) return;
+    const q = id ? 'v='+id : '';
+    const l = (current.list||(c&&c.list)) ? (q?'&':'')+'list='+(current.list||c.list) : '';
+    // 보던 위치부터 이어보기 + 이쪽 재생은 정지
+    closePip(true);
+    let t=0;
+    try{ t=Math.floor(player.getCurrentTime()||0); userPaused=true; player.pauseVideo(); }catch(e){}
+    location.href='https://www.youtube.com/watch?'+q+l+(t?'&t='+t+'s':'');
+  };
+})();
+</script>
+</body>
+</html>
